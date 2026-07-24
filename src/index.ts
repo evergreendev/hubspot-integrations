@@ -9,6 +9,7 @@ import {
 
 const FACES_CATEGORY_PROPERTY = 'faces_category'
 const FACES_CATEGORY_CLAIMED_PROPERTY = 'faces_category_claimed'
+const IS_FACES_CATEGORY_OWNER_PROPERTY = 'is_faces_category_owner'
 const COMPANY_NAME_PROPERTY = 'name'
 const FORM_SUBMISSION_WEBHOOK_URL = 'https://api.hubapi.com/automation/v4/webhook-triggers/19653465/gyv3L3i'
 const CUSTOM_CATEGORY_VALUE = '__custom__'
@@ -159,28 +160,6 @@ async function getAvailableCategoryOptions(): Promise<CategoryOption[]> {
     .sort((left, right) => left.category.localeCompare(right.category))
 }
 
-async function isCategoryAvailable(category: string): Promise<boolean> {
-  const companies = await searchCompanies({
-    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY],
-    filterGroups: [
-      {
-        filters: [
-          {
-            propertyName: FACES_CATEGORY_PROPERTY,
-            operator: FilterOperatorEnum.Eq,
-            value: category,
-          },
-        ],
-      },
-    ],
-  })
-
-  return (
-    companies.length > 0 &&
-    companies.every((company) => !isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY]))
-  )
-}
-
 async function findCompanyByName(companyName: string, facesCategory: string): Promise<SimplePublicObject[]> {
   return searchCompanies({
     properties: [COMPANY_NAME_PROPERTY, FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY],
@@ -250,18 +229,48 @@ async function resolveSubmittedCompanyId(
 }
 
 async function claimCompany(companyId: string, facesCategory: string, validateCategory = true): Promise<void> {
-  const categoryAvailable = !validateCategory || (await isCategoryAvailable(facesCategory))
+  const companiesInCategory = await searchCompanies({
+    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY],
+    filterGroups: [
+      {
+        filters: [
+          {
+            propertyName: FACES_CATEGORY_PROPERTY,
+            operator: FilterOperatorEnum.Eq,
+            value: facesCategory,
+          },
+        ],
+      },
+    ],
+  })
+  const categoryAvailable =
+    !validateCategory ||
+    (companiesInCategory.length > 0 &&
+      companiesInCategory.every(
+        (company) => !isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY]),
+      ))
 
   if (!categoryAvailable) {
     throw new Error(`"${facesCategory}" is no longer available to claim.`)
   }
 
-  await hubspotClient.crm.companies.basicApi.update(companyId, {
-    properties: {
-      [FACES_CATEGORY_PROPERTY]: facesCategory,
-      [FACES_CATEGORY_CLAIMED_PROPERTY]: 'true',
-    },
-  })
+  await Promise.all([
+    hubspotClient.crm.companies.basicApi.update(companyId, {
+      properties: {
+        [FACES_CATEGORY_PROPERTY]: facesCategory,
+        [IS_FACES_CATEGORY_OWNER_PROPERTY]: 'true',
+      },
+    }),
+    ...companiesInCategory
+      .filter((company) => company.id !== companyId)
+      .map((company) =>
+        hubspotClient.crm.companies.basicApi.update(company.id, {
+          properties: {
+            [FACES_CATEGORY_CLAIMED_PROPERTY]: 'true',
+          },
+        }),
+      ),
+  ])
 }
 
 type FormSubmissionWebhookPayload = {
@@ -292,6 +301,8 @@ function renderPage(options: CategoryOption[], state: PageState = {}): string {
     .map(
       (option) => {
         const selected = option.category === selectedCategory ? ' selected' : ''
+
+        console.log(option.category);
 
         return `<option value="${escapeHtml(option.category)}"${selected}>${escapeHtml(option.category)}</option>`
       },
