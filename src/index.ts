@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import express, { Request, Response } from 'express'
+import { adminRouter } from './admin'
 import {
   CategoryOption,
   claimCompany,
@@ -350,6 +351,7 @@ function renderPage(options: CategoryOption[], state: PageState = {}): string {
 const app = express()
 
 app.use(express.urlencoded({ extended: false }))
+app.use(adminRouter)
 
 app.get('/', async (request: Request, response: Response) => {
   try {

@@ -64,7 +64,7 @@ async function searchCompanies(request: PublicObjectSearchRequest): Promise<Simp
 
 async function getCompaniesWithFacesCategory(): Promise<SimplePublicObject[]> {
   return searchCompanies({
-    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY],
+    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY, IS_FACES_CATEGORY_OWNER_PROPERTY],
     filterGroups: [
       {
         filters: [
@@ -95,6 +95,10 @@ export function getCompanyFacesCategory(company: HubspotCompany): string | undef
 }
 
 export async function getAvailableCategoryOptions(): Promise<CategoryOption[]> {
+  return (await getCategoryStatuses()).filter((option) => !option.claimed)
+}
+
+export async function getCategoryStatuses(): Promise<(CategoryOption & { claimed: boolean })[]> {
   const companies = await getCompaniesWithFacesCategory()
   const claimedCategories = new Set<string>()
   const countsByCategory = new Map<string, number>()
@@ -108,14 +112,14 @@ export async function getAvailableCategoryOptions(): Promise<CategoryOption[]> {
 
     countsByCategory.set(category, (countsByCategory.get(category) ?? 0) + 1)
 
-    if (isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY])) {
+    if (isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY]) ||
+        isTruthyHubspotValue(company.properties[IS_FACES_CATEGORY_OWNER_PROPERTY])) {
       claimedCategories.add(category)
     }
   }
 
   return [...countsByCategory.entries()]
-    .filter(([category]) => !claimedCategories.has(category))
-    .map(([category, companyCount]) => ({ category, companyCount }))
+    .map(([category, companyCount]) => ({ category, companyCount, claimed: claimedCategories.has(category) }))
     .sort((left, right) => left.category.localeCompare(right.category))
 }
 
@@ -178,7 +182,7 @@ export async function claimCompany(
   validateCategory = true,
 ): Promise<void> {
   const companiesInCategory = await searchCompanies({
-    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY],
+    properties: [FACES_CATEGORY_PROPERTY, FACES_CATEGORY_CLAIMED_PROPERTY, IS_FACES_CATEGORY_OWNER_PROPERTY],
     filterGroups: [
       {
         filters: [
@@ -195,7 +199,8 @@ export async function claimCompany(
     !validateCategory ||
     (companiesInCategory.length > 0 &&
       companiesInCategory.every(
-        (company) => !isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY]),
+        (company) => !isTruthyHubspotValue(company.properties[FACES_CATEGORY_CLAIMED_PROPERTY]) &&
+          !isTruthyHubspotValue(company.properties[IS_FACES_CATEGORY_OWNER_PROPERTY]),
       ))
 
   if (!categoryAvailable) {
